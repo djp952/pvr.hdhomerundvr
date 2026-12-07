@@ -372,6 +372,15 @@
           <control type="toggle"/>
         </setting>
 
+        <setting id="device_addresses" type="string" label="30151" help="30546">
+          <level>0</level>
+          <default></default>
+          <constraints>
+            <allowempty>true</allowempty>
+          </constraints>
+          <control type="edit" format="string"/>
+        </setting>
+
         <setting id="use_proxy_server" type="boolean" label="30147" help="30516">
           <level>0</level>
           <default>false</default>

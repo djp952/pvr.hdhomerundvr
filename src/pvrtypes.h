@@ -189,6 +189,12 @@ struct settings {
 	// Flag to discover devices via HTTP instead of local network broadcast
 	bool use_http_device_discovery;
 
+	// device_addresses
+	//
+	// Comma-separated list of tuner/storage device IPv4 addresses to query directly
+	// in addition to normal discovery (for devices on another subnet, VPN, etc.)
+	std::string device_addresses;
+
 	// use_proxy_server
 	//
 	// Flag indicating that a proxy server should be used
