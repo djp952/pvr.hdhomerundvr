@@ -156,7 +156,7 @@ void addon::discover_devices(scalar_condition<bool> const& /*cancel*/, bool& cha
 
 		// Discover the devices on the local network and check for changes
 		auto caller = __func__;
-		::discover_devices(dbhandle, settings.use_http_device_discovery, changed);
+		::discover_devices(dbhandle, settings.use_http_device_discovery, settings.device_addresses.c_str(), changed);
 
 		// Log the device information if starting up or changes were detected
 		if(trace || changed) {
@@ -1858,6 +1858,7 @@ ADDON_STATUS addon::Create(void)
 
 			// Load the advanced settings
 			m_settings.use_http_device_discovery = kodi::addon::GetSettingBoolean("use_http_device_discovery", false);
+			m_settings.device_addresses = kodi::addon::GetSettingString("device_addresses");
 			m_settings.use_proxy_server = kodi::addon::GetSettingBoolean("use_proxy_server", false);
 			m_settings.proxy_server_address = kodi::addon::GetSettingString("proxy_server_address");
 			m_settings.proxy_server_username = kodi::addon::GetSettingString("proxy_server_username");
@@ -1910,6 +1911,7 @@ ADDON_STATUS addon::Create(void)
 			log_info(__func__, ": m_settings.use_direct_tuning                  = ", m_settings.use_direct_tuning);
 			log_info(__func__, ": m_settings.use_episode_number_as_title        = ", m_settings.use_episode_number_as_title);
 			log_info(__func__, ": m_settings.use_http_discovery                 = ", m_settings.use_http_device_discovery);
+			log_info(__func__, ": m_settings.device_addresses                   = ", m_settings.device_addresses);
 			log_info(__func__, ": m_settings.use_proxy_server                   = ", m_settings.use_proxy_server);
 
 			// Register the PVR_MENUHOOK_RECORDING category menu hooks
@@ -2290,6 +2292,21 @@ ADDON_STATUS addon::SetSetting(std::string const& settingName, kodi::addon::CSet
 
 			m_settings.use_http_device_discovery = bvalue;
 			log_info(__func__, ": setting use_http_device_discovery changed to ", bvalue, " -- schedule device update");
+
+			// Reschedule the device update task to run as soon as possible
+			m_scheduler.add(UPDATE_DEVICES_TASK, &addon::update_devices_task, this);
+		}
+	}
+
+	// device_addresses
+	//
+	else if(settingName == "device_addresses") {
+
+		std::string strvalue = settingValue.GetString();
+		if(strvalue != m_settings.device_addresses) {
+
+			m_settings.device_addresses = strvalue;
+			log_info(__func__, ": setting device_addresses changed to ", strvalue, " -- schedule device update");
 
 			// Reschedule the device update task to run as soon as possible
 			m_scheduler.add(UPDATE_DEVICES_TASK, &addon::update_devices_task, this);

@@ -196,6 +196,10 @@ msgctxt "#30150"
 msgid "Password"
 msgstr ""
 
+msgctxt "#30151"
+msgid "Tuner device IP address(es)"
+msgstr ""
+
 msgctxt "#30201"
 msgid "5 Minutes"
 msgstr ""
@@ -580,3 +584,6 @@ msgctxt "#30545"
 msgid "Specifies an optional password for authenticating to the HTTP proxy server. Leave blank if no password is required for the specified user name."
 msgstr ""
 
+msgctxt "#30546"
+msgid "Optional comma-separated list of HDHomeRun device IP addresses to query directly, in addition to normal discovery. Use for devices on another subnet or reached over a VPN (e.g. 192.168.1.128)."
+msgstr ""

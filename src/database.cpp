@@ -74,6 +74,7 @@ static void bind_parameter(sqlite3_stmt* statement, int& paramindex, uint32_t va
 static void bind_parameter(sqlite3_stmt* statement, int& paramindex, int32_t value);
 static bool discover_devices_broadcast(sqlite3* instance);
 static bool discover_devices_http(sqlite3* instance);
+static bool discover_devices_static(sqlite3* instance, char const* addresses);
 static void discover_series_recordings(sqlite3* instance, char const* seriesid);
 static void enumerate_devices_broadcast(enumerate_devices_callback const& callback);
 template<typename... _parameters> static int execute_non_query(sqlite3* instance, char const* sql, _parameters&&... parameters);
@@ -411,11 +412,12 @@ void delete_recordingrule(sqlite3* instance, char const* deviceauth, unsigned in
 //
 //	instance		- SQLite database instance
 //	usehttp			- Flag to use HTTP rather than broadcast discovery
+//	addresses		- Optional comma-separated list of device IPv4 addresses
 
-void discover_devices(sqlite3* instance, bool usehttp)
+void discover_devices(sqlite3* instance, bool usehttp, char const* addresses)
 {
 	bool ignored;
-	return discover_devices(instance, usehttp, ignored);
+	return discover_devices(instance, usehttp, addresses, ignored);
 }
 
 //---------------------------------------------------------------------------
@@ -429,7 +431,7 @@ void discover_devices(sqlite3* instance, bool usehttp)
 //	usehttp			- Flag to use HTTP rather than broadcast discovery
 //	changed			- Flag indicating if the data has changed
 
-void discover_devices(sqlite3* instance, bool usehttp, bool& changed)
+void discover_devices(sqlite3* instance, bool usehttp, char const* addresses, bool& changed)
 {
 	bool			hastuners = false;			// Flag indicating if any tuners were detected
 
@@ -446,6 +448,13 @@ void discover_devices(sqlite3* instance, bool usehttp, bool& changed)
 		// The logic required to load the temp table from broadcast differs greatly from the method
 		// used to load from the HTTP API; the specific mechanisms have been broken out into helpers
 		hastuners = (usehttp) ? discover_devices_http(instance) : discover_devices_broadcast(instance);
+
+		// Query any manually specified device addresses (devices on another subnet / VPN that
+		// cannot be reached by broadcast or cloud discovery); this runs after the normal method
+		if((addresses != nullptr) && (*addresses != '\0')) {
+
+			if(discover_devices_static(instance, addresses)) hastuners = true;
+		}
 
 		// If no tuner devices were found during discovery, throw an exception to abort the device discovery.
 		// The intention here is to prevent transient discovery problems from clearing out the existing devices
@@ -598,6 +607,70 @@ static bool discover_devices_http(sqlite3* instance)
 		"coalesce(url_encode(json_extract(data, '$.DeviceAuth')), '')), '$.DvrActive') where json_extract(data, '$.DeviceAuth') is not null");
 
 	// Determine if any tuner devices were discovered from the HTTP discovery query
+	return execute_scalar_int(instance, "select count(deviceid) as numtuners from discover_device where json_extract(data, '$.LineupURL') is not null") > 0;
+}
+
+//---------------------------------------------------------------------------
+// discover_devices_static (local)
+//
+// discover_devices helper -- loads the discover_device table by querying the
+// discover.json of each manually specified device address over HTTP.  This
+// does not depend on UDP broadcast or the SiliconDust cloud discovery service,
+// so it works for devices reachable only via routing (other subnet, VPN, etc.)
+//
+// Arguments:
+//
+//	instance		- SQLite database instance
+//	addresses		- Comma/semicolon/space separated list of IPv4 addresses or host[:port]
+
+static bool discover_devices_static(sqlite3* instance, char const* addresses)
+{
+	assert(instance != nullptr);
+	if((addresses == nullptr) || (*addresses == '\0')) return false;
+
+	// Split the address list on commas, semicolons and whitespace
+	std::vector<std::string> hosts;
+	std::string current;
+	for(char const* ch = addresses; ; ch++) {
+
+		if((*ch == '\0') || (*ch == ',') || (*ch == ';') || (*ch == ' ') || (*ch == '\t')) {
+
+			if(!current.empty()) hosts.push_back(current);
+			current.clear();
+			if(*ch == '\0') break;
+		}
+		else current.push_back(*ch);
+	}
+
+	for(auto const& host : hosts) {
+
+		// Allow either a bare host/IP or a full http:// base URL
+		std::string baseurl = (host.compare(0, 7, "http://") == 0) ? host : "http://" + host;
+		while(!baseurl.empty() && (baseurl.back() == '/')) baseurl.pop_back();
+
+		// deviceid | discovered | dvrauthorized | data
+		//
+		// The DeviceID of a tuner takes precedence over the StorageID (devices with both a tuner and built-in
+		// storage are a single entry, same as HTTP discovery); skip any device already found by normal discovery
+		try {
+
+			// dvrauthorized is temporarily set to -1 to identify the rows added here for the authorization update below
+			execute_non_query(instance, "insert into discover_device select deviceid, cast(strftime('%s', 'now') as integer), -1, data from "
+				"(select coalesce(json_extract(data, '$.DeviceID'), json_extract(data, '$.StorageID')) as deviceid, data from "
+				"(select json_get(?1 || '/discover.json') as data)) "
+				"where data is not null and deviceid is not null and deviceid not in (select deviceid from discover_device)", baseurl.c_str());
+		}
+
+		// A device that cannot be reached is not fatal; the remaining addresses are still queried
+		catch(...) { continue; }
+	}
+
+	// Update the DVR service authorization flag for each tuner device added by this helper
+	execute_non_query(instance, "update discover_device set dvrauthorized = null where dvrauthorized = -1 and json_extract(data, '$.DeviceAuth') is null");
+	execute_non_query(instance, "update discover_device set dvrauthorized = json_extract(json_get('https://api.hdhomerun.com/api/account?DeviceAuth=' || "
+		"coalesce(url_encode(json_extract(data, '$.DeviceAuth')), '')), '$.DvrActive') where dvrauthorized = -1");
+
+	// Determine if any tuner devices are now present in the discovery data
 	return execute_scalar_int(instance, "select count(deviceid) as numtuners from discover_device where json_extract(data, '$.LineupURL') is not null") > 0;
 }
 
